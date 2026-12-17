@@ -1,6 +1,8 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import ColorPicker from './ColorPicker';
 import {
   Save,
+  Search,
   FileDown,
   FileText,
   Image as ImageIcon,
@@ -57,7 +59,17 @@ import {
 
 function interpolate(text, fields) {
   if (!text) return '';
+  const isMale = (fields.gender || '').toLowerCase() === 'male';
+  const pronouns = {
+    heShe: isMale ? 'he' : 'she',
+    HeShe: isMale ? 'He' : 'She',
+    hisHer: isMale ? 'his' : 'her',
+    HisHer: isMale ? 'His' : 'Her',
+    himHer: isMale ? 'him' : 'her',
+    HimHer: isMale ? 'Him' : 'Her',
+  };
   return text.replace(/\{\{(\w+)\}\}/g, (_, key) => {
+    if (key in pronouns) return pronouns[key];
     const val = fields[key];
     if (val === undefined || val === null || val === '') return `[${key}]`;
     if (key.toLowerCase().includes('date') && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
@@ -89,7 +101,25 @@ function htmlToMarkdownText(el) {
   return out;
 }
 
-function renderFormattedText(text) {
+function highlightText(str, query) {
+  const q = (query || '').trim();
+  if (!q) return str;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escaped})`, 'gi');
+  const chunks = String(str).split(regex);
+  if (chunks.length === 1) return str;
+  return chunks.map((chunk, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="bg-yellow-200 text-slate-900 rounded-xs px-0.5">
+        {chunk}
+      </mark>
+    ) : (
+      chunk
+    )
+  );
+}
+
+function renderFormattedText(text, searchQuery = '') {
   const lines = String(text).split('\n');
   return lines.map((line, lineIdx) => {
     const parts = line.split(/(\*\*[^*]+\*\*)/g);
@@ -98,9 +128,9 @@ function renderFormattedText(text) {
         {lineIdx > 0 && <br />}
         {parts.map((part, i) =>
           part.startsWith('**') && part.endsWith('**') ? (
-            <strong key={i}>{part.slice(2, -2)}</strong>
+            <strong key={i}>{highlightText(part.slice(2, -2), searchQuery)}</strong>
           ) : (
-            part
+            <React.Fragment key={i}>{highlightText(part, searchQuery)}</React.Fragment>
           )
         )}
       </React.Fragment>
@@ -124,6 +154,7 @@ export default function DocumentEditor({
   const [history, setHistory] = useState([]);
   const [future, setFuture] = useState([]);
 
+  const [fieldSearch, setFieldSearch] = useState('');
   const docStateRef = useRef(docState);
   docStateRef.current = docState;
 
@@ -291,10 +322,16 @@ export default function DocumentEditor({
   };
 
   const updateBlockText = (blockId, text) => {
-    updateWithHistory((prev) => ({
-      ...prev,
-      blocks: prev.blocks.map((b) => (b.id === blockId ? { ...b, text } : b)),
-    }));
+    updateWithHistory((prev) => {
+      const existing = prev.blocks.find((b) => b.id === blockId);
+      if (existing && interpolate(existing.text, prev.fields) === text) {
+        return prev;
+      }
+      return {
+        ...prev,
+        blocks: prev.blocks.map((b) => (b.id === blockId ? { ...b, text } : b)),
+      };
+    });
   };
 
   const addBlock = (type) => {
@@ -693,10 +730,10 @@ export default function DocumentEditor({
           <button
             onClick={onBack}
             style={{ padding: '0.38vw 0.7vw', gap: '0.35vw', borderRadius: '0.4vw', fontSize: '0.76vw' }}
-            className="flex items-center bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold cursor-pointer"
+            className="flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold cursor-pointer leading-none"
           >
-            <ArrowLeft style={{ width: '0.88vw', height: '0.88vw' }} />
-            <span>Back</span>
+            <ArrowLeft style={{ width: '0.88vw', height: '0.88vw' }} className="shrink-0" />
+            <span className="leading-none">Back</span>
           </button>
           <input
             type="text"
@@ -805,8 +842,52 @@ export default function DocumentEditor({
             </h2>
           </div>
 
+          <div className="relative">
+            <Search
+              style={{ width: '0.85vw', height: '0.85vw', left: '0.55vw' }}
+              className="absolute top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+            />
+            <input
+              type="text"
+              value={fieldSearch}
+              onChange={(e) => setFieldSearch(e.target.value)}
+              placeholder="Search fields..."
+              style={{ fontSize: '0.74vw', padding: '0.35vw 1.6vw 0.35vw 1.75vw', borderRadius: '0.35vw' }}
+              className="w-full border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 outline-none text-slate-800 placeholder-slate-400"
+            />
+            {fieldSearch && (
+              <button
+                type="button"
+                onClick={() => setFieldSearch('')}
+                style={{ right: '0.45vw' }}
+                className="absolute top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X style={{ width: '0.8vw', height: '0.8vw' }} />
+              </button>
+            )}
+          </div>
+
           <div style={{ gap: '0.65vw' }} className="flex flex-col">
-            {template.fieldDefs.map((field) => (
+            {(() => {
+              const q = fieldSearch.trim().toLowerCase();
+              const filtered = q
+                ? template.fieldDefs.filter(
+                    (f) =>
+                      f.label.toLowerCase().includes(q) ||
+                      String(docState.fields[f.key] || '')
+                        .toLowerCase()
+                        .includes(q)
+                  )
+                : template.fieldDefs;
+              if (filtered.length === 0) {
+                return (
+                  <p style={{ fontSize: '0.74vw' }} className="text-slate-400 text-center py-4">
+                    No matching fields
+                  </p>
+                );
+              }
+              return filtered.map((field) => (
               <div key={field.key} style={{ gap: '0.25vw' }} className="flex flex-col">
                 <label style={{ fontSize: '0.72vw' }} className="font-semibold text-slate-600">
                   {field.label}
@@ -819,6 +900,19 @@ export default function DocumentEditor({
                     style={{ fontSize: '0.76vw', padding: '0.4vw 0.55vw', borderRadius: '0.35vw' }}
                     className="border border-slate-200 focus:border-blue-500 outline-none bg-slate-50 focus:bg-white resize-none font-semibold text-slate-900"
                   />
+                ) : field.type === 'select' ? (
+                  <select
+                    value={docState.fields[field.key] || ''}
+                    onChange={(e) => updateField(field.key, e.target.value)}
+                    style={{ fontSize: '0.76vw', padding: '0.38vw 0.55vw', borderRadius: '0.35vw' }}
+                    className="border border-slate-200 focus:border-blue-500 outline-none bg-slate-50 focus:bg-white font-semibold text-slate-900 cursor-pointer"
+                  >
+                    {(field.options || []).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
                 ) : (
                   <input
                     type={field.type}
@@ -834,7 +928,8 @@ export default function DocumentEditor({
                   />
                 )}
               </div>
-            ))}
+              ));
+            })()}
           </div>
         </div>
 
@@ -1163,20 +1258,20 @@ export default function DocumentEditor({
                           >
                             {docState.templateId === 'experience-letter' && block.id === 'e6' ? (
                               <div style={{ display: 'grid', gridTemplateColumns: '155px 16px 1fr', rowGap: '2px' }}>
-                                <span>Candidate Name</span><span>:</span><span>{docState.fields.employeeName}</span>
-                                <span>Work Position</span><span>:</span><span>{docState.fields.designation}</span>
-                                <span>Date of Joining</span><span>:</span><span>{formatDate(docState.fields.joiningDate)}</span>
-                                <span>Date of Relieving</span><span>:</span><span>{formatDate(docState.fields.relievingDate)}</span>
-                                <span>Experience</span><span>:</span><span>{docState.fields.totalExperience}</span>
+                                <span>{highlightText('Candidate Name', fieldSearch)}</span><span>:</span><span>{highlightText(docState.fields.employeeName, fieldSearch)}</span>
+                                <span>{highlightText('Work Position', fieldSearch)}</span><span>:</span><span>{highlightText(docState.fields.designation, fieldSearch)}</span>
+                                <span>{highlightText('Date of Joining', fieldSearch)}</span><span>:</span><span>{highlightText(formatDate(docState.fields.joiningDate), fieldSearch)}</span>
+                                <span>{highlightText('Date of Relieving', fieldSearch)}</span><span>:</span><span>{highlightText(formatDate(docState.fields.relievingDate), fieldSearch)}</span>
+                                <span>{highlightText('Experience', fieldSearch)}</span><span>:</span><span>{highlightText(docState.fields.totalExperience, fieldSearch)}</span>
                               </div>
                             ) : docState.templateId === 'appraisal-letter' && block.id === 'a6' ? (
                               <div style={{ display: 'grid', gridTemplateColumns: '145px 16px 1fr', rowGap: '6px' }}>
-                                <span>Current Salary</span><span>:</span><span>Rs.{docState.fields.currentSalary}</span>
-                                <span>Revised Salary</span><span>:</span><span>Rs.{docState.fields.revisedSalary}</span>
-                                <span>Revised CTC</span><span>:</span><span>Rs.{docState.fields.revisedAnnualCTC}</span>
+                                <span>{highlightText('Current Salary', fieldSearch)}</span><span>:</span><span>{highlightText(`Rs.${docState.fields.currentSalary}`, fieldSearch)}</span>
+                                <span>{highlightText('Revised Salary', fieldSearch)}</span><span>:</span><span>{highlightText(`Rs.${docState.fields.revisedSalary}`, fieldSearch)}</span>
+                                <span>{highlightText('Revised CTC', fieldSearch)}</span><span>:</span><span>{highlightText(`Rs.${docState.fields.revisedAnnualCTC}`, fieldSearch)}</span>
                               </div>
                             ) : docState.templateId === 'appraisal-letter' && (block.id === 'a7' || block.id === 'a8') ? null : (
-                              renderFormattedText(interpolate(block.text, docState.fields))
+                              renderFormattedText(interpolate(block.text, docState.fields), fieldSearch)
                             )}
                           </h2>
                         ) : block.type === 'bullet' ? (
@@ -1197,20 +1292,20 @@ export default function DocumentEditor({
                             >
                               {docState.templateId === 'experience-letter' && block.id === 'e6' ? (
                               <div style={{ display: 'grid', gridTemplateColumns: '155px 16px 1fr', rowGap: '2px' }}>
-                                <span>Candidate Name</span><span>:</span><span>{docState.fields.employeeName}</span>
-                                <span>Work Position</span><span>:</span><span>{docState.fields.designation}</span>
-                                <span>Date of Joining</span><span>:</span><span>{formatDate(docState.fields.joiningDate)}</span>
-                                <span>Date of Relieving</span><span>:</span><span>{formatDate(docState.fields.relievingDate)}</span>
-                                <span>Experience</span><span>:</span><span>{docState.fields.totalExperience}</span>
+                                <span>{highlightText('Candidate Name', fieldSearch)}</span><span>:</span><span>{highlightText(docState.fields.employeeName, fieldSearch)}</span>
+                                <span>{highlightText('Work Position', fieldSearch)}</span><span>:</span><span>{highlightText(docState.fields.designation, fieldSearch)}</span>
+                                <span>{highlightText('Date of Joining', fieldSearch)}</span><span>:</span><span>{highlightText(formatDate(docState.fields.joiningDate), fieldSearch)}</span>
+                                <span>{highlightText('Date of Relieving', fieldSearch)}</span><span>:</span><span>{highlightText(formatDate(docState.fields.relievingDate), fieldSearch)}</span>
+                                <span>{highlightText('Experience', fieldSearch)}</span><span>:</span><span>{highlightText(docState.fields.totalExperience, fieldSearch)}</span>
                               </div>
                             ) : docState.templateId === 'appraisal-letter' && block.id === 'a6' ? (
                               <div style={{ display: 'grid', gridTemplateColumns: '145px 16px 1fr', rowGap: '6px' }}>
-                                <span>Current Salary</span><span>:</span><span>Rs.{docState.fields.currentSalary}</span>
-                                <span>Revised Salary</span><span>:</span><span>Rs.{docState.fields.revisedSalary}</span>
-                                <span>Revised CTC</span><span>:</span><span>Rs.{docState.fields.revisedAnnualCTC}</span>
+                                <span>{highlightText('Current Salary', fieldSearch)}</span><span>:</span><span>{highlightText(`Rs.${docState.fields.currentSalary}`, fieldSearch)}</span>
+                                <span>{highlightText('Revised Salary', fieldSearch)}</span><span>:</span><span>{highlightText(`Rs.${docState.fields.revisedSalary}`, fieldSearch)}</span>
+                                <span>{highlightText('Revised CTC', fieldSearch)}</span><span>:</span><span>{highlightText(`Rs.${docState.fields.revisedAnnualCTC}`, fieldSearch)}</span>
                               </div>
                             ) : docState.templateId === 'appraisal-letter' && (block.id === 'a7' || block.id === 'a8') ? null : (
-                              renderFormattedText(interpolate(block.text, docState.fields))
+                              renderFormattedText(interpolate(block.text, docState.fields), fieldSearch)
                             )}
                             </div>
                           </div>
@@ -1237,20 +1332,20 @@ export default function DocumentEditor({
                           >
                             {docState.templateId === 'experience-letter' && block.id === 'e6' ? (
                               <div style={{ display: 'grid', gridTemplateColumns: '155px 16px 1fr', rowGap: '2px' }}>
-                                <span>Candidate Name</span><span>:</span><span>{docState.fields.employeeName}</span>
-                                <span>Work Position</span><span>:</span><span>{docState.fields.designation}</span>
-                                <span>Date of Joining</span><span>:</span><span>{formatDate(docState.fields.joiningDate)}</span>
-                                <span>Date of Relieving</span><span>:</span><span>{formatDate(docState.fields.relievingDate)}</span>
-                                <span>Experience</span><span>:</span><span>{docState.fields.totalExperience}</span>
+                                <span>{highlightText('Candidate Name', fieldSearch)}</span><span>:</span><span>{highlightText(docState.fields.employeeName, fieldSearch)}</span>
+                                <span>{highlightText('Work Position', fieldSearch)}</span><span>:</span><span>{highlightText(docState.fields.designation, fieldSearch)}</span>
+                                <span>{highlightText('Date of Joining', fieldSearch)}</span><span>:</span><span>{highlightText(formatDate(docState.fields.joiningDate), fieldSearch)}</span>
+                                <span>{highlightText('Date of Relieving', fieldSearch)}</span><span>:</span><span>{highlightText(formatDate(docState.fields.relievingDate), fieldSearch)}</span>
+                                <span>{highlightText('Experience', fieldSearch)}</span><span>:</span><span>{highlightText(docState.fields.totalExperience, fieldSearch)}</span>
                               </div>
                             ) : docState.templateId === 'appraisal-letter' && block.id === 'a6' ? (
                               <div style={{ display: 'grid', gridTemplateColumns: '145px 16px 1fr', rowGap: '6px' }}>
-                                <span>Current Salary</span><span>:</span><span>Rs.{docState.fields.currentSalary}</span>
-                                <span>Revised Salary</span><span>:</span><span>Rs.{docState.fields.revisedSalary}</span>
-                                <span>Revised CTC</span><span>:</span><span>Rs.{docState.fields.revisedAnnualCTC}</span>
+                                <span>{highlightText('Current Salary', fieldSearch)}</span><span>:</span><span>{highlightText(`Rs.${docState.fields.currentSalary}`, fieldSearch)}</span>
+                                <span>{highlightText('Revised Salary', fieldSearch)}</span><span>:</span><span>{highlightText(`Rs.${docState.fields.revisedSalary}`, fieldSearch)}</span>
+                                <span>{highlightText('Revised CTC', fieldSearch)}</span><span>:</span><span>{highlightText(`Rs.${docState.fields.revisedAnnualCTC}`, fieldSearch)}</span>
                               </div>
                             ) : docState.templateId === 'appraisal-letter' && (block.id === 'a7' || block.id === 'a8') ? null : (
-                              renderFormattedText(interpolate(block.text, docState.fields))
+                              renderFormattedText(interpolate(block.text, docState.fields), fieldSearch)
                             )}
                           </p>
                         )}
@@ -1608,13 +1703,7 @@ export default function DocumentEditor({
               <label style={{ fontSize: '0.72vw' }} className="font-semibold text-slate-600">
                 Text Color
               </label>
-              <input
-                type="color"
-                value={c.textColor}
-                onChange={(e) => applyTextColor(e.target.value)}
-                style={{ height: '1.9vw', borderRadius: '0.35vw' }}
-                className="w-full border border-slate-200 cursor-pointer"
-              />
+              <ColorPicker color={c.textColor} onChange={applyTextColor} />
             </div>
           </div>
 
