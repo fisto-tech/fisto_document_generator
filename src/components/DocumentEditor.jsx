@@ -156,13 +156,16 @@ export default function DocumentEditor({
 
   const [fieldSearch, setFieldSearch] = useState('');
   const docStateRef = useRef(docState);
-  docStateRef.current = docState;
+  useEffect(() => {
+    docStateRef.current = docState;
+  }, [docState]);
 
   const updateWithHistory = useCallback(
     (updater) => {
       const prev = docStateRef.current;
       const next = typeof updater === 'function' ? updater(prev) : updater;
       if (next !== prev) {
+        docStateRef.current = next;
         setHistory((h) => [...h.slice(-39), prev]);
         setFuture([]);
         setDocState(next);
@@ -173,22 +176,33 @@ export default function DocumentEditor({
 
   const handleUndo = useCallback(() => {
     if (history.length === 0) return;
+    const current = docStateRef.current;
     const previous = history[history.length - 1];
+    docStateRef.current = previous;
     setHistory((h) => h.slice(0, -1));
-    setFuture((f) => [docState, ...f]);
+    setFuture((f) => [current, ...f]);
     setDocState(previous);
-  }, [history, docState, setDocState]);
+  }, [history, setDocState]);
 
   const handleRedo = useCallback(() => {
     if (future.length === 0) return;
+    const current = docStateRef.current;
     const next = future[0];
+    docStateRef.current = next;
     setFuture((f) => f.slice(1));
-    setHistory((h) => [...h.slice(-39), docState]);
+    setHistory((h) => [...h.slice(-39), current]);
     setDocState(next);
-  }, [future, docState, setDocState]);
+  }, [future, setDocState]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
+      const target = e.target;
+      if (
+        target &&
+        (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+      ) {
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
@@ -744,6 +758,7 @@ export default function DocumentEditor({
           />
           <div className="flex items-center" style={{ gap: '0.25vw' }}>
             <button
+              type="button"
               onClick={handleUndo}
               disabled={history.length === 0}
               title="Undo (Ctrl+Z)"
@@ -753,6 +768,7 @@ export default function DocumentEditor({
               <Undo2 style={{ width: '0.88vw', height: '0.88vw' }} />
             </button>
             <button
+              type="button"
               onClick={handleRedo}
               disabled={future.length === 0}
               title="Redo (Ctrl+Y)"
