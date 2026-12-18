@@ -31,6 +31,7 @@ const ICON_MAP = {
   payslip: Receipt,
   'appraisal-letter': TrendingUp,
   'id-card': CreditCard,
+  'flipibook-id-card': CreditCard,
   'rules-and-regulation': ShieldCheck,
   ledger: BookOpen,
 };

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import { Icon } from '@iconify/react';
 import ColorPicker from './ColorPicker';
 import {
   Save,
@@ -32,6 +33,12 @@ import {
   Move,
   ArrowUp,
   ArrowDown,
+  User,
+  Phone,
+  Mail,
+  Droplet,
+  Calendar,
+  Home,
 } from 'lucide-react';
 import { getTemplateById, DEFAULT_CUSTOMIZATION } from '../data/templates';
 import certificateBg from '../assets/internship-certificate.png';
@@ -156,6 +163,239 @@ export default function DocumentEditor({
 
   const [fieldSearch, setFieldSearch] = useState('');
   const [renderTick, setRenderTick] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const canvasRef = useRef(null);
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const handleWheel = (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        setZoom((z) => {
+          const delta = e.deltaY < 0 ? 0.1 : -0.1;
+          return Math.min(2, Math.max(0.5, Number((z + delta).toFixed(2))));
+        });
+      }
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, []);
+  const idPhotoDragRef = useRef(null);
+  const [draggingIdPhoto, setDraggingIdPhoto] = useState(false);
+  const idPhotoResizeRef = useRef(null);
+  const [resizingIdPhoto, setResizingIdPhoto] = useState(false);
+  const [idPhotoSelected, setIdPhotoSelected] = useState(false);
+  const qrDragRef = useRef(null);
+  const [draggingQr, setDraggingQr] = useState(false);
+  const qrResizeRef = useRef(null);
+  const [resizingQr, setResizingQr] = useState(false);
+  const [qrSelected, setQrSelected] = useState(false);
+
+  useEffect(() => {
+    if (!draggingQr) return;
+    const onMove = (e) => {
+      const dx = Math.round(e.clientX - qrDragRef.current.x);
+      const dy = Math.round(e.clientY - qrDragRef.current.y);
+      setDocState((prev) => ({
+        ...prev,
+        customization: {
+          ...prev.customization,
+          qrOffset: { x: qrDragRef.current.origX + dx, y: qrDragRef.current.origY + dy },
+        },
+      }));
+    };
+    const onUp = () => setDraggingQr(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingQr, setDocState]);
+
+  useEffect(() => {
+    if (!resizingQr) return;
+    const onMove = (e) => {
+      const { x, y, origW, origH, origOx, origOy, dir } = qrResizeRef.current;
+      const dx = Math.round((e.clientX - x) / zoom);
+      const dy = Math.round((e.clientY - y) / zoom);
+      let nextW = origW;
+      let nextH = origH;
+      let nextOx = origOx;
+      let nextOy = origOy;
+
+      if (dir.includes('e')) nextW = Math.max(24, origW + dx);
+      if (dir.includes('s')) nextH = Math.max(24, origH + dy);
+      if (dir.includes('w')) {
+        nextW = Math.max(24, origW - dx);
+        nextOx = origOx + (origW - nextW);
+      }
+      if (dir.includes('n')) {
+        nextH = Math.max(24, origH - dy);
+        nextOy = origOy + (origH - nextH);
+      }
+
+      setDocState((prev) => ({
+        ...prev,
+        customization: {
+          ...prev.customization,
+          qrSize: { w: nextW, h: nextH },
+          qrOffset: { x: nextOx, y: nextOy },
+        },
+      }));
+    };
+    const onUp = () => setResizingQr(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [resizingQr, setDocState]);
+  const idTextDragRef = useRef(null);
+  const [draggingIdText, setDraggingIdText] = useState(false);
+
+  useEffect(() => {
+    if (!draggingIdText) return;
+    const onMove = (e) => {
+      const dx = Math.round(e.clientX - idTextDragRef.current.x);
+      const dy = Math.round(e.clientY - idTextDragRef.current.y);
+      setDocState((prev) => ({
+        ...prev,
+        customization: {
+          ...prev.customization,
+          idTextOffset: {
+            x: idTextDragRef.current.origX + dx,
+            y: idTextDragRef.current.origY + dy,
+          },
+        },
+      }));
+    };
+    const onUp = () => setDraggingIdText(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingIdText, setDocState]);
+  const [selectedBlockIds, setSelectedBlockIds] = useState([]);
+  const [editingBlockId, setEditingBlockId] = useState(null);
+  const [contextMenu, setContextMenu] = useState(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const closeMenu = () => setContextMenu(null);
+    window.addEventListener('click', closeMenu);
+    return () => window.removeEventListener('click', closeMenu);
+  }, [contextMenu]);
+
+  const toggleLockBlock = (blockId) => {
+    updateWithHistory((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) => (b.id === blockId ? { ...b, locked: !b.locked } : b)),
+    }));
+  };
+
+  const duplicateBlock = (blockId) => {
+    updateWithHistory((prev) => {
+      const idx = prev.blocks.findIndex((b) => b.id === blockId);
+      if (idx === -1) return prev;
+      const orig = prev.blocks[idx];
+      const copy = {
+        ...orig,
+        id: `blk_${Date.now()}`,
+        locked: false,
+        groupId: undefined,
+        offset: { x: (orig.offset?.x || 0) + 12, y: (orig.offset?.y || 0) + 12 },
+      };
+      const next = [...prev.blocks];
+      next.splice(idx + 1, 0, copy);
+      return { ...prev, blocks: next };
+    });
+  };
+
+  const groupSelectedBlocks = () => {
+    if (selectedBlockIds.length < 2) return;
+    const gid = `grp_${Date.now()}`;
+    updateWithHistory((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) => (selectedBlockIds.includes(b.id) ? { ...b, groupId: gid } : b)),
+    }));
+  };
+
+  const ungroupBlock = (groupId) => {
+    if (!groupId) return;
+    updateWithHistory((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) => (b.groupId === groupId ? { ...b, groupId: undefined } : b)),
+    }));
+  };
+
+  useEffect(() => {
+    if (!draggingIdPhoto) return;
+    const onMove = (e) => {
+      const dx = Math.round(e.clientX - idPhotoDragRef.current.x);
+      const dy = Math.round(e.clientY - idPhotoDragRef.current.y);
+      setDocState((prev) => ({
+        ...prev,
+        customization: {
+          ...prev.customization,
+          idPhotoOffset: {
+            x: idPhotoDragRef.current.origX + dx,
+            y: idPhotoDragRef.current.origY + dy,
+          },
+        },
+      }));
+    };
+    const onUp = () => setDraggingIdPhoto(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingIdPhoto, setDocState]);
+
+  useEffect(() => {
+    if (!resizingIdPhoto) return;
+    const onMove = (e) => {
+      const { x, y, origW, origH, origOx, origOy, dir } = idPhotoResizeRef.current;
+      const dx = Math.round((e.clientX - x) / zoom);
+      const dy = Math.round((e.clientY - y) / zoom);
+      let nextW = origW;
+      let nextH = origH;
+      let nextOx = origOx;
+      let nextOy = origOy;
+
+      if (dir.includes('e')) nextW = Math.max(40, origW + dx);
+      if (dir.includes('s')) nextH = Math.max(40, origH + dy);
+      if (dir.includes('w')) {
+        nextW = Math.max(40, origW - dx);
+        nextOx = origOx + (origW - nextW);
+      }
+      if (dir.includes('n')) {
+        nextH = Math.max(40, origH - dy);
+        nextOy = origOy + (origH - nextH);
+      }
+
+      setDocState((prev) => ({
+        ...prev,
+        customization: {
+          ...prev.customization,
+          idPhotoSize: { w: nextW, h: nextH },
+          idPhotoOffset: { x: nextOx, y: nextOy },
+        },
+      }));
+    };
+    const onUp = () => setResizingIdPhoto(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [resizingIdPhoto, setDocState]);
   const [alignGuides, setAlignGuides] = useState({ v: null, h: null });
   const docStateRef = useRef(docState);
   useEffect(() => {
@@ -184,6 +424,7 @@ export default function DocumentEditor({
     setHistory((h) => h.slice(0, -1));
     setFuture((f) => [current, ...f]);
     setDocState(previous);
+    setRenderTick((t) => t + 1);
   }, [history, setDocState]);
 
   const handleRedo = useCallback(() => {
@@ -194,6 +435,7 @@ export default function DocumentEditor({
     setFuture((f) => f.slice(1));
     setHistory((h) => [...h.slice(-39), current]);
     setDocState(next);
+    setRenderTick((t) => t + 1);
   }, [future, setDocState]);
 
   useEffect(() => {
@@ -211,11 +453,18 @@ export default function DocumentEditor({
       } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
         e.preventDefault();
         handleRedo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g' && e.shiftKey) {
+        e.preventDefault();
+        const active = docStateRef.current.blocks.find((b) => selectedBlockIds.includes(b.id) && b.groupId);
+        if (active?.groupId) ungroupBlock(active.groupId);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g' && !e.shiftKey) {
+        e.preventDefault();
+        groupSelectedBlocks();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [handleUndo, handleRedo, selectedBlockIds]);
 
   // Move to Drive Modal state
   const [driveModalOpen, setDriveModalOpen] = useState(false);
@@ -355,6 +604,33 @@ export default function DocumentEditor({
     }
   };
 
+  const addPage = () => {
+    const now = Date.now();
+    updateWithHistory((prev) => ({
+      ...prev,
+      blocks: [
+        ...prev.blocks,
+        { id: `pb_${now}`, type: 'page-break', text: '' },
+        { id: `blk_${now + 1}`, type: 'paragraph', text: 'New page content...' },
+      ],
+    }));
+  };
+
+  const removePage = (pageIdx) => {
+    if (pages.length <= 1) return;
+    updateWithHistory((prev) => {
+      const nextPages = pages.filter((_, idx) => idx !== pageIdx);
+      const rebuilt = [];
+      nextPages.forEach((pBlocks, idx) => {
+        if (idx > 0) {
+          rebuilt.push({ id: `pb_${Date.now()}_${idx}`, type: 'page-break', text: '' });
+        }
+        rebuilt.push(...pBlocks);
+      });
+      return { ...prev, blocks: rebuilt };
+    });
+  };
+
   const addBlock = (type) => {
     const newBlock = {
       id: `blk_${Date.now()}`,
@@ -379,10 +655,26 @@ export default function DocumentEditor({
   };
 
   const onBlockDragStart = (e, block) => {
+    if (block.locked) return;
     e.preventDefault();
     setActiveBlockId(block.id);
     const curr = block.offset || { x: 0, y: 0 };
-    blockDragRef.current = { x: e.clientX, y: e.clientY, origX: curr.x, origY: curr.y };
+    const groupOffsets = {};
+    if (block.groupId) {
+      docStateRef.current.blocks.forEach((b) => {
+        if (b.groupId === block.groupId) {
+          groupOffsets[b.id] = { x: b.offset?.x || 0, y: b.offset?.y || 0 };
+        }
+      });
+    }
+    blockDragRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      origX: curr.x,
+      origY: curr.y,
+      groupId: block.groupId,
+      groupOffsets,
+    };
     setDraggingBlockId(block.id);
   };
 
@@ -418,11 +710,27 @@ export default function DocumentEditor({
       }
       setAlignGuides({ v: vGuide, h: hGuide });
 
+      const deltaX = nextX - blockDragRef.current.origX;
+      const deltaY = nextY - blockDragRef.current.origY;
+      const { groupId, groupOffsets } = blockDragRef.current;
+
       setDocState((prev) => ({
         ...prev,
-        blocks: prev.blocks.map((b) =>
-          b.id === draggingBlockId ? { ...b, offset: { x: nextX, y: nextY } } : b
-        ),
+        blocks: prev.blocks.map((b) => {
+          if (b.id === draggingBlockId) {
+            return { ...b, offset: { x: nextX, y: nextY } };
+          }
+          if (groupId && b.groupId === groupId && !b.locked && groupOffsets?.[b.id]) {
+            return {
+              ...b,
+              offset: {
+                x: groupOffsets[b.id].x + deltaX,
+                y: groupOffsets[b.id].y + deltaY,
+              },
+            };
+          }
+          return b;
+        }),
       }));
     };
     const onUp = () => {
@@ -631,7 +939,8 @@ export default function DocumentEditor({
 
   // Split blocks into pages by 'page-break'
   const pages = useMemo(() => {
-    if (docState.templateId === 'id-card') {
+    const hasPageBreak = docState.blocks.some((b) => b.type === 'page-break');
+    if ((docState.templateId === 'id-card' || docState.templateId === 'flipibook-id-card') && !hasPageBreak) {
       return [docState.blocks.slice(0, 2), docState.blocks.slice(2)];
     }
     const result = [[]];
@@ -771,13 +1080,15 @@ export default function DocumentEditor({
   const c = docState.customization;
   const isCertificate = docState.templateId === 'internship-certificate';
   const isIdCard = docState.templateId === 'id-card';
+  const isFlipibookId = docState.templateId === 'flipibook-id-card';
+  const isCardLayout = isIdCard || isFlipibookId;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Top Action Bar */}
       <div
         style={{ height: '3.2vw', padding: '0 1.2vw', gap: '0.8vw' }}
-        className="bg-white border-b border-slate-200 flex items-center justify-between shrink-0"
+        className="no-print bg-white border-b border-slate-200 flex items-center justify-between shrink-0"
       >
         <div className="flex items-center" style={{ gap: '0.6vw' }}>
           <button
@@ -843,7 +1154,20 @@ export default function DocumentEditor({
 
           <button
             disabled={exporting}
-            onClick={() => handleDownload('pdf')}
+            onClick={() => {
+              const pageSize = isCardLayout ? '54mm 85.6mm' : isCertificate ? 'A4 landscape' : 'A4 portrait';
+              let styleEl = document.getElementById('fisto-print-page-style');
+              if (!styleEl) {
+                styleEl = document.createElement('style');
+                styleEl.id = 'fisto-print-page-style';
+                document.head.appendChild(styleEl);
+              }
+              styleEl.textContent = `@page { size: ${pageSize}; margin: 0; }`;
+              setIdPhotoSelected(false);
+              setSelectedBlockIds([]);
+              setEditingBlockId(null);
+              setTimeout(() => window.print(), 50);
+            }}
             style={{ padding: '0.38vw 0.7vw', gap: '0.35vw', borderRadius: '0.4vw', fontSize: '0.74vw' }}
             className="flex items-center bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer disabled:opacity-50"
           >
@@ -889,11 +1213,12 @@ export default function DocumentEditor({
         {/* LEFT PANEL: Employee Details */}
         <div
           style={{ width: '20vw', padding: '1vw', gap: '0.75vw' }}
-          className="bg-white border-r border-slate-200 flex flex-col overflow-y-auto shrink-0"
+          className="no-print bg-white border-r border-slate-200 flex flex-col overflow-y-auto shrink-0"
         >
           <div className="flex items-center justify-between border-b border-slate-100 pb-[0.5vw]">
-            <h2 style={{ fontSize: '0.85vw' }} className="font-bold text-slate-900">
-              Employee Details
+            <h2 style={{ fontSize: '0.85vw', gap: '0.4vw' }} className="font-bold text-slate-900 flex items-center">
+              <Icon icon="solar:user-id-bold-duotone" className="text-blue-600" style={{ width: '1.05vw', height: '1.05vw' }} />
+              <span>Employee Details</span>
             </h2>
           </div>
 
@@ -990,14 +1315,26 @@ export default function DocumentEditor({
 
         {/* CENTER PANEL: Live A4 Document */}
         <div
-          style={{ padding: '1.5vw' }}
-          className="flex-1 bg-slate-200/80 overflow-y-auto flex flex-col items-center"
+          ref={canvasRef}
+          onClick={() => {
+            setIdPhotoSelected(false);
+            setQrSelected(false);
+            setSelectedBlockIds([]);
+            setEditingBlockId(null);
+          }}
+          style={{
+            padding: '1.5vw',
+            backgroundColor: '#f1f5f9',
+            backgroundImage: 'radial-gradient(#cbd5e1 1px, transparent 1px)',
+            backgroundSize: '18px 18px',
+          }}
+          className="print-canvas-wrapper flex-1 overflow-y-auto flex flex-col items-center"
         >
           {/* A4 Pages */}
           <div
             ref={previewRef}
             className="a4-pages-container"
-            style={isCertificate ? { zoom: 0.72 } : undefined}
+            style={{ zoom: isCertificate ? 0.72 * zoom : zoom }}
           >
             {pages.map((pageBlocks, pageIdx) => (
               <div
@@ -1021,24 +1358,21 @@ export default function DocumentEditor({
                         position: 'relative',
                         overflow: 'hidden',
                       }
-                    : isIdCard
+                    : isCardLayout
                     ? {
-                        width: '85.6mm',
-                        minHeight: '54mm',
-                        height: '54mm',
-                        backgroundColor: '#ffffff',
-                        fontFamily: c.fontFamily,
-                        fontSize: '8.5pt',
-                        color: c.textColor,
-                        lineHeight: 1.35,
-                        paddingTop: '4mm',
-                        paddingBottom: '4mm',
-                        paddingLeft: '5mm',
-                        paddingRight: '5mm',
-                        border: '1px solid #cbd5e1',
+                        width: '54mm',
+                        minHeight: '85.6mm',
+                        height: '85.6mm',
+                        backgroundColor: isFlipibookId ? '#221f1f' : '#ffffff',
+                        fontFamily: "'Poppins', sans-serif",
+                        color: isFlipibookId ? '#ffffff' : '#111827',
+                        padding: 0,
+                        border: isFlipibookId ? 'none' : '1px solid #cbd5e1',
                         borderRadius: '3.5mm',
                         position: 'relative',
                         overflow: 'hidden',
+                        display: 'flex',
+                        flexDirection: 'column',
                       }
                     : {
                         fontFamily: c.fontFamily,
@@ -1081,7 +1415,597 @@ export default function DocumentEditor({
                     }}
                   />
                 )}
-                {isCertificate ? (
+                {(() => {
+                  const groupedSelected = docState.blocks.filter(
+                    (b) => selectedBlockIds.includes(b.id) && b.groupId
+                  );
+                  if (groupedSelected.length < 2) return null;
+                  const pageEl = previewRef.current?.querySelectorAll('.a4-page')[pageIdx];
+                  if (!pageEl) return null;
+                  const pageRect = pageEl.getBoundingClientRect();
+                  const z = isCertificate ? 0.72 * zoom : zoom;
+                  let minL = Infinity, minT = Infinity, maxR = -Infinity, maxB = -Infinity;
+                  groupedSelected.forEach((gb) => {
+                    const el = pageEl.querySelector(`[data-block-id="${gb.id}"]`);
+                    if (!el) return;
+                    const r = el.getBoundingClientRect();
+                    minL = Math.min(minL, (r.left - pageRect.left) / z);
+                    minT = Math.min(minT, (r.top - pageRect.top) / z);
+                    maxR = Math.max(maxR, (r.right - pageRect.left) / z);
+                    maxB = Math.max(maxB, (r.bottom - pageRect.top) / z);
+                  });
+                  if (!Number.isFinite(minL)) return null;
+                  return (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: `${minL - 4}px`,
+                        top: `${minT - 4}px`,
+                        width: `${maxR - minL + 8}px`,
+                        height: `${maxB - minT + 8}px`,
+                        border: '1.5px solid #a855f7',
+                        borderRadius: '4px',
+                        pointerEvents: 'none',
+                        zIndex: 40,
+                      }}
+                    />
+                  );
+                })()}
+                {isFlipibookId ? (
+                  pageIdx === 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '4.5mm 4mm 4mm 4mm', position: 'relative', backgroundColor: '#221f1f', color: '#ffffff' }}>
+                      {/* Top FLIPIBOOK Badge */}
+                      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '3.5mm' }}>
+                        <img src="/flipibook-logo.png" alt="FLIPIBOOK" style={{ height: '6.5mm', objectFit: 'contain' }} />
+                      </div>
+
+                      {/* Photo + Vertical Orange Accent Bar */}
+                      <div style={{ position: 'relative', height: '38mm', marginLeft: '1.5mm', marginRight: '0mm', display: 'flex' }}>
+                        <div
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIdPhotoSelected(true);
+                          }}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setIdPhotoSelected(true);
+                            const curr = c.idPhotoOffset || { x: 0, y: 0 };
+                            idPhotoDragRef.current = { x: e.clientX, y: e.clientY, origX: curr.x, origY: curr.y };
+                            setDraggingIdPhoto(true);
+                          }}
+                          style={{
+                            position: 'relative',
+                            width: c.idPhotoSize?.w ? `${c.idPhotoSize.w}px` : undefined,
+                            flex: c.idPhotoSize?.w ? 'none' : 1,
+                            height: c.idPhotoSize?.h ? `${c.idPhotoSize.h}px` : '100%',
+                            backgroundColor: '#808285',
+                            overflow: 'visible',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'move',
+                            transform: `translate(${c.idPhotoOffset?.x || 0}px, ${c.idPhotoOffset?.y || 0}px)`,
+                            outline: idPhotoSelected ? '1.5px solid #3b82f6' : 'none',
+                            zIndex: c.idPhotoZIndex ?? 1,
+                          }}
+                        >
+                          {idPhotoSelected &&
+                            [
+                              { dir: 'nw', top: -4, left: -4, cursor: 'nwse-resize' },
+                              { dir: 'n', top: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                              { dir: 'ne', top: -4, right: -4, cursor: 'nesw-resize' },
+                              { dir: 'e', top: '50%', right: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' },
+                              { dir: 'se', bottom: -4, right: -4, cursor: 'nwse-resize' },
+                              { dir: 's', bottom: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                              { dir: 'sw', bottom: -4, left: -4, cursor: 'nesw-resize' },
+                              { dir: 'w', top: '50%', left: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' },
+                            ].map((h) => (
+                              <div
+                                key={h.dir}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  const rect = e.currentTarget.parentElement.getBoundingClientRect();
+                                  idPhotoResizeRef.current = {
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    origW: Math.round(rect.width / zoom),
+                                    origH: Math.round(rect.height / zoom),
+                                    origOx: c.idPhotoOffset?.x || 0,
+                                    origOy: c.idPhotoOffset?.y || 0,
+                                    dir: h.dir,
+                                  };
+                                  setResizingIdPhoto(true);
+                                }}
+                                style={{
+                                  position: 'absolute',
+                                  top: h.top,
+                                  bottom: h.bottom,
+                                  left: h.left,
+                                  right: h.right,
+                                  transform: h.transform,
+                                  width: '8px',
+                                  height: '8px',
+                                  backgroundColor: '#ffffff',
+                                  border: '1.5px solid #2563eb',
+                                  borderRadius: '1.5px',
+                                  cursor: h.cursor,
+                                  zIndex: 20,
+                                }}
+                              />
+                            ))}
+                          {c.idPhotoDataUrl ? (
+                            <img src={c.idPhotoDataUrl} alt="Employee" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top' }} />
+                          ) : (
+                            <span style={{ fontSize: '7pt', color: '#e5e7eb' }}>Photo</span>
+                          )}
+                        </div>
+                        <div
+                          style={{
+                            position: 'absolute',
+                            right: '0mm',
+                            top: 0,
+                            width: '7.5mm',
+                            height: '54mm',
+                            background: 'linear-gradient(180deg, #ea4c28 0%, #f16847 100%)',
+                            opacity: 0.92,
+                            zIndex: 2,
+                            pointerEvents: 'none',
+                          }}
+                        />
+                      </div>
+
+                      {/* Name & Designation */}
+                      <div style={{ marginTop: '1.5mm', paddingLeft: '1.5mm', zIndex: 3 }}>
+                        <div
+                          contentEditable
+                          suppressContentEditableWarning
+                          onBlur={(e) => updateField('employeeName', e.currentTarget.textContent.trim())}
+                          className="outline-none focus:bg-white/10 rounded"
+                          style={{ fontSize: '13.5pt', fontWeight: 500, letterSpacing: '0.4px', lineHeight: 1.15 }}
+                        >
+                          {docState.fields.employeeName}
+                        </div>
+                        <div
+                          contentEditable
+                          suppressContentEditableWarning
+                          onBlur={(e) => updateField('designation', e.currentTarget.textContent.trim())}
+                          className="outline-none focus:bg-white/10 rounded"
+                          style={{ fontSize: '7.5pt', color: '#e5e7eb', marginTop: '0.5mm' }}
+                        >
+                          {docState.fields.designation}
+                        </div>
+                      </div>
+
+                      {/* Bottom QR & Website */}
+                      <div style={{ marginTop: 'auto', marginBottom: '1mm', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', paddingLeft: '1.5mm', paddingRight: '1mm' }}>
+                        <div
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setQrSelected(true);
+                          }}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setQrSelected(true);
+                            const curr = c.qrOffset || { x: 0, y: 0 };
+                            qrDragRef.current = { x: e.clientX, y: e.clientY, origX: curr.x, origY: curr.y };
+                            setDraggingQr(true);
+                          }}
+                          style={{
+                            position: 'relative',
+                            width: c.qrSize?.w ? `${c.qrSize.w}px` : '13mm',
+                            height: c.qrSize?.h ? `${c.qrSize.h}px` : '13mm',
+                            border: c.qrDataUrl ? 'none' : '1px solid #ea4c28',
+                            borderRadius: '1mm',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '5pt',
+                            color: '#ea4c28',
+                            fontWeight: 700,
+                            overflow: 'visible',
+                            cursor: 'move',
+                            transform: `translate(${c.qrOffset?.x || 0}px, ${c.qrOffset?.y || 0}px)`,
+                            outline: qrSelected ? '1.5px solid #3b82f6' : 'none',
+                          }}
+                        >
+                          {qrSelected &&
+                            [
+                              { dir: 'nw', top: -4, left: -4, cursor: 'nwse-resize' },
+                              { dir: 'n', top: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                              { dir: 'ne', top: -4, right: -4, cursor: 'nesw-resize' },
+                              { dir: 'e', top: '50%', right: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' },
+                              { dir: 'se', bottom: -4, right: -4, cursor: 'nwse-resize' },
+                              { dir: 's', bottom: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                              { dir: 'sw', bottom: -4, left: -4, cursor: 'nesw-resize' },
+                              { dir: 'w', top: '50%', left: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' },
+                            ].map((h) => (
+                              <div
+                                key={h.dir}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  const rect = e.currentTarget.parentElement.getBoundingClientRect();
+                                  qrResizeRef.current = {
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    origW: Math.round(rect.width / zoom),
+                                    origH: Math.round(rect.height / zoom),
+                                    origOx: c.qrOffset?.x || 0,
+                                    origOy: c.qrOffset?.y || 0,
+                                    dir: h.dir,
+                                  };
+                                  setResizingQr(true);
+                                }}
+                                style={{
+                                  position: 'absolute',
+                                  top: h.top,
+                                  bottom: h.bottom,
+                                  left: h.left,
+                                  right: h.right,
+                                  transform: h.transform,
+                                  width: '8px',
+                                  height: '8px',
+                                  backgroundColor: '#ffffff',
+                                  border: '1.5px solid #2563eb',
+                                  borderRadius: '1.5px',
+                                  cursor: h.cursor,
+                                  zIndex: 20,
+                                }}
+                              />
+                            ))}
+                          {c.qrDataUrl ? (
+                            <img src={c.qrDataUrl} alt="QR" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                          ) : (
+                            'QR'
+                          )}
+                        </div>
+                        <div
+                          contentEditable
+                          suppressContentEditableWarning
+                          onBlur={(e) => updateField('website', e.currentTarget.textContent.trim())}
+                          className="outline-none focus:bg-white/10 rounded"
+                          style={{ fontSize: '6.5pt', color: '#ffffff' }}
+                        >
+                          {docState.fields.website}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', height: '100%', position: 'relative', backgroundColor: '#221f1f', color: '#ffffff', overflow: 'hidden' }}>
+                      {/* Top-Left Folded Corner */}
+                      <div style={{ position: 'absolute', top: 0, left: 0, width: '5mm', height: '5mm', background: 'linear-gradient(135deg, #ffffff 48%, #52525b 52%)', borderBottomRightRadius: '2mm', zIndex: 4 }} />
+                      {/* Left & Top-Right Orange Strips */}
+                      <div style={{ position: 'absolute', left: 0, bottom: 0, width: '2.5mm', height: '55mm', backgroundColor: '#ea4c28' }} />
+                      <div style={{ position: 'absolute', right: 0, top: 0, width: '2.5mm', height: '24mm', backgroundColor: '#ea4c28' }} />
+
+                      {/* Subtle F Watermark */}
+                      <div style={{ position: 'absolute', left: '2.5mm', bottom: 0, width: '24mm', height: '42mm', opacity: 0.14 }}>
+                        <div style={{ height: '7mm', backgroundColor: '#ffffff', marginBottom: '4mm' }} />
+                        <div style={{ height: '7mm', backgroundColor: '#ffffff' }} />
+                        <div style={{ width: '7mm', height: '24mm', backgroundColor: '#ffffff' }} />
+                      </div>
+
+                      {/* Tagline Top Left */}
+                      <div
+                        contentEditable
+                        suppressContentEditableWarning
+                        onBlur={(e) => updateField('tagline', e.currentTarget.innerText.trim())}
+                        className="outline-none focus:bg-white/10 rounded"
+                        style={{ position: 'absolute', top: '12mm', left: '6mm', fontSize: '7.5pt', color: '#d4d4d8', lineHeight: 1.5, whiteSpace: 'pre-line' }}
+                      >
+                        {docState.fields.tagline}
+                      </div>
+
+                      {/* Vertical FLIPIBOOK Branding on Right */}
+                      <div style={{ position: 'absolute', right: '5mm', bottom: '10mm', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <img src="/flipibook-icon.png" alt="FLIPIBOOK" style={{ height: '58mm', objectFit: 'contain' }} />
+                      </div>
+                    </div>
+                  )
+                ) : isIdCard ? (
+                  pageIdx === 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', justifyContent: 'space-between' }}>
+                      <div style={{ height: '3mm', backgroundColor: '#404040', width: '100%' }} />
+                      <div style={{ flex: 1, position: 'relative', padding: '3mm 3.5mm 0 3.5mm', display: 'flex', flexDirection: 'column' }}>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                          <img src="/fisto-logo.png" alt="FIST-O" style={{ height: '8mm', objectFit: 'contain' }} />
+                        </div>
+                        <div style={{ flex: 1, display: 'flex', alignItems: 'center', position: 'relative' }}>
+                          <div
+                            onMouseDown={(e) => {
+                              if (e.target.isContentEditable) return;
+                              e.preventDefault();
+                              const curr = c.idTextOffset || { x: 0, y: 0 };
+                              idTextDragRef.current = { x: e.clientX, y: e.clientY, origX: curr.x, origY: curr.y };
+                              setDraggingIdText(true);
+                            }}
+                            title="Drag area to move text"
+                            style={{
+                              position: 'relative',
+                              zIndex: 5,
+                              maxWidth: '58%',
+                              marginBottom: '6mm',
+                              transform: `translate(${c.idTextOffset?.x || 0}px, ${c.idTextOffset?.y || 0}px)`,
+                              cursor: 'move',
+                            }}
+                          >
+                            <div
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('shortName', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded"
+                              style={{ fontSize: '12pt', fontWeight: 700, color: '#111827', lineHeight: 1.15 }}
+                            >
+                              {docState.fields.shortName}
+                            </div>
+                            <div
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('designation', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded"
+                              style={{ fontSize: '7.5pt', fontWeight: 500, color: '#9ca3af', marginTop: '1mm' }}
+                            >
+                              {docState.fields.designation}
+                            </div>
+                            <div
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => {
+                                const raw = e.currentTarget.textContent.replace(/^EMP ID:\s*/i, '').trim();
+                                if (raw) updateField('employeeId', raw);
+                              }}
+                              className="outline-none focus:bg-blue-50 rounded"
+                              style={{ fontSize: '6.8pt', fontWeight: 600, color: '#111827', marginTop: '3.5mm' }}
+                            >
+                              EMP ID: {docState.fields.employeeId}
+                            </div>
+                          </div>
+                          <div
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIdPhotoSelected(true);
+                            }}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setIdPhotoSelected(true);
+                              const curr = c.idPhotoOffset || { x: 0, y: 0 };
+                              idPhotoDragRef.current = { x: e.clientX, y: e.clientY, origX: curr.x, origY: curr.y };
+                              setDraggingIdPhoto(true);
+                            }}
+                            title="Click to select, drag to move"
+                            style={{
+                              position: 'absolute',
+                              right: '-1mm',
+                              bottom: 0,
+                              width: c.idPhotoSize?.w ? `${c.idPhotoSize.w}px` : '28mm',
+                              height: c.idPhotoSize?.h ? `${c.idPhotoSize.h}px` : '48mm',
+                              display: 'flex',
+                              alignItems: 'flex-end',
+                              justifyContent: 'center',
+                              overflow: 'visible',
+                              zIndex: c.idPhotoZIndex ?? 1,
+                              transform: `translate(${(c.idPhotoOffset?.x || 0)}px, ${(c.idPhotoOffset?.y || 0)}px)`,
+                              cursor: 'move',
+                              outline: idPhotoSelected ? '1.5px solid #2563eb' : 'none',
+                            }}
+                          >
+                            {idPhotoSelected &&
+                              [
+                                { dir: 'nw', top: -4, left: -4, cursor: 'nwse-resize' },
+                                { dir: 'n', top: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                                { dir: 'ne', top: -4, right: -4, cursor: 'nesw-resize' },
+                                { dir: 'e', top: '50%', right: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' },
+                                { dir: 'se', bottom: -4, right: -4, cursor: 'nwse-resize' },
+                                { dir: 's', bottom: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                                { dir: 'sw', bottom: -4, left: -4, cursor: 'nesw-resize' },
+                                { dir: 'w', top: '50%', left: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' },
+                              ].map((h) => (
+                                <div
+                                  key={h.dir}
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    const rect = e.currentTarget.parentElement.getBoundingClientRect();
+                                    idPhotoResizeRef.current = {
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      origW: Math.round(rect.width),
+                                      origH: Math.round(rect.height),
+                                      origOx: c.idPhotoOffset?.x || 0,
+                                      origOy: c.idPhotoOffset?.y || 0,
+                                      dir: h.dir,
+                                    };
+                                    setResizingIdPhoto(true);
+                                  }}
+                                  title="Drag to resize"
+                                  style={{
+                                    position: 'absolute',
+                                    top: h.top,
+                                    bottom: h.bottom,
+                                    left: h.left,
+                                    right: h.right,
+                                    transform: h.transform,
+                                    width: '8px',
+                                    height: '8px',
+                                    backgroundColor: '#ffffff',
+                                    border: '1.5px solid #2563eb',
+                                    borderRadius: '1.5px',
+                                    cursor: h.cursor,
+                                    zIndex: 20,
+                                  }}
+                                />
+                              ))}
+                            {c.idPhotoDataUrl ? (
+                              <img
+                                src={c.idPhotoDataUrl}
+                                alt="Employee"
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top' }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  width: '100%',
+                                  height: '100%',
+                                  backgroundColor: '#f1f5f9',
+                                  border: '1px dashed #cbd5e1',
+                                  borderRadius: '2mm',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontSize: '6pt',
+                                  color: '#94a3b8',
+                                  textAlign: 'center',
+                                }}
+                              >
+                                Photo
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          position: 'relative',
+                          zIndex: 5,
+                          height: '7.5mm',
+                          backgroundColor: '#404040',
+                          color: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '8pt',
+                          fontWeight: 400,
+                        }}
+                      >
+                        www.fist-o.com
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', justifyContent: 'space-between' }}>
+                      <div style={{ height: '3mm', backgroundColor: '#404040', width: '100%' }} />
+                      <div style={{ flex: 1, padding: '3.5mm 4mm 2mm 4mm', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                        <div style={{ textAlign: 'center' }}>
+                          <img src="/fisto-logo.png" alt="FIST-O" style={{ height: '7.5mm', objectFit: 'contain', margin: '0 auto' }} />
+                          <div style={{ fontSize: '5.8pt', fontWeight: 700, color: '#111827', marginTop: '1.5mm', letterSpacing: '0.2px' }}>
+                            FISTO TECH PRIVATE LIMITED
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2.2mm', fontSize: '6.8pt', color: '#111827', marginTop: '2mm' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '2.5mm' }}>
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="#171717" className="shrink-0">
+                              <path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z" />
+                            </svg>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('fullName', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded font-semibold"
+                            >
+                              {docState.fields.fullName}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '2.5mm' }}>
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="#171717" className="shrink-0">
+                              <path d="M20 15.5c-1.2 0-2.4-.2-3.6-.6-.3-.1-.7 0-1 .2l-2.2 2.2c-2.8-1.4-5.1-3.8-6.6-6.6l2.2-2.2c.3-.3.4-.7.2-1-.3-1.1-.5-2.3-.5-3.5 0-.6-.4-1-1-1H4c-.6 0-1 .4-1 1 0 9.4 7.6 17 17 17 .6 0 1-.4 1-1v-3.5c0-.6-.4-1-1-1zM19 12h2a9 9 0 0 0-9-9v2c3.9 0 7 3.1 7 7zm-4 0h2c0-2.8-2.2-5-5-5v2c1.7 0 3 1.3 3 3z" />
+                            </svg>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('phone', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded"
+                            >
+                              {docState.fields.phone}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '2.5mm' }}>
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="#171717" className="shrink-0">
+                              <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" />
+                            </svg>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('email', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded"
+                            >
+                              {docState.fields.email}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '2.5mm' }}>
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="#171717" className="shrink-0">
+                              <path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8zm3 14h-2v2h-2v-2H9v-2h2v-2h2v2h2v2z" />
+                            </svg>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('bloodGroup', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded"
+                            >
+                              {docState.fields.bloodGroup}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '2.5mm' }}>
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="#171717" className="shrink-0">
+                              <path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11zm-7-9l1.45 2.95L16.7 14.4l-2.35 2.3.55 3.25L12 18.4l-2.9 1.55.55-3.25L7.3 14.4l3.25-.45L12 11z" />
+                            </svg>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('dob', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded"
+                            >
+                              {docState.fields.dob}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '2.5mm' }}>
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="#171717" className="shrink-0 mt-0.5">
+                              <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" />
+                            </svg>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('address', e.currentTarget.innerText.trim())}
+                              className="outline-none focus:bg-blue-50 rounded"
+                              style={{ fontSize: '6pt', lineHeight: 1.3, whiteSpace: 'pre-line' }}
+                            >
+                              {docState.fields.address}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div style={{ fontSize: '4.8pt', color: '#111827', lineHeight: 1.3, marginTop: '2mm' }}>
+                          NOTE: THIS CARD IS PROPERTY OF FIST-O. IF FOUND PLEASE RETURN TO BELOW ADDRESS.
+                        </div>
+                      </div>
+                      <div>
+                        <div
+                          style={{
+                            backgroundColor: '#737373',
+                            color: '#ffffff',
+                            textAlign: 'center',
+                            fontSize: '5.8pt',
+                            padding: '0.8mm 0',
+                          }}
+                        >
+                          www.fist-o.com
+                        </div>
+                        <div
+                          style={{
+                            backgroundColor: '#404040',
+                            color: '#ffffff',
+                            textAlign: 'center',
+                            fontSize: '4.6pt',
+                            padding: '1.2mm 2.5mm',
+                            lineHeight: 1.3,
+                          }}
+                        >
+                          Address: 10/11, Trichy Rd, Sundaram Layout, Ramanathapuram, Coimbatore, Tamil Nadu - 641045.
+                        </div>
+                      </div>
+                    </div>
+                  )
+                ) : isCertificate ? (
                   (() => {
                     const fmtCertDate = (val) => {
                       if (!val) return '';
@@ -1334,7 +2258,61 @@ export default function DocumentEditor({
                       <div
                         key={block.id}
                         data-block-id={block.id}
-                        className="group relative"
+                        onMouseDown={(e) => {
+                          if (editingBlockId === block.id || block.locked) return;
+                          if (e.shiftKey) {
+                            e.preventDefault();
+                            window.getSelection()?.removeAllRanges();
+                            return;
+                          }
+                          if (e.button === 0) {
+                            onBlockDragStart(e, block);
+                          }
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (e.shiftKey) {
+                            setSelectedBlockIds((prev) =>
+                              prev.includes(block.id) ? prev.filter((id) => id !== block.id) : [...prev, block.id]
+                            );
+                          } else if (block.groupId) {
+                            setSelectedBlockIds(
+                              docState.blocks.filter((b) => b.groupId === block.groupId).map((b) => b.id)
+                            );
+                          } else {
+                            setSelectedBlockIds([block.id]);
+                          }
+                          setActiveBlockId(block.id);
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          if (!block.locked) {
+                            setEditingBlockId(block.id);
+                            setActiveBlockId(block.id);
+                          }
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setActiveBlockId(block.id);
+                          if (!selectedBlockIds.includes(block.id)) {
+                            if (block.groupId) {
+                              setSelectedBlockIds(
+                                docState.blocks.filter((b) => b.groupId === block.groupId).map((b) => b.id)
+                              );
+                            } else {
+                              setSelectedBlockIds([block.id]);
+                            }
+                          }
+                          setContextMenu({ x: e.clientX, y: e.clientY, blockId: block.id });
+                        }}
+                        className={`group relative ${
+                          editingBlockId !== block.id ? 'select-none' : ''
+                        } ${
+                          selectedBlockIds.includes(block.id) && !block.groupId
+                            ? 'ring-1 ring-blue-500 rounded'
+                            : ''
+                        }`}
                         style={{
                           marginTop:
                             docState.templateId === 'appraisal-letter' && block.id === 'a2'
@@ -1354,10 +2332,13 @@ export default function DocumentEditor({
                         {block.type === 'heading' ? (
                           <h2
                             key={`${block.id}-${renderTick}`}
-                            contentEditable
+                            contentEditable={editingBlockId === block.id && !block.locked}
                             suppressContentEditableWarning
                             onFocus={() => setActiveBlockId(block.id)}
-                            onBlur={(e) => updateBlockText(block.id, htmlToMarkdownText(e.currentTarget))}
+                            onBlur={(e) => {
+                              setEditingBlockId(null);
+                              updateBlockText(block.id, htmlToMarkdownText(e.currentTarget));
+                            }}
                             style={{
                               fontSize: '14.5pt',
                               fontWeight: 700,
@@ -1425,10 +2406,13 @@ export default function DocumentEditor({
                         ) : (
                           <div key={`${block.id}-${renderTick}`}>
                           <p
-                            contentEditable
+                            contentEditable={editingBlockId === block.id && !block.locked}
                             suppressContentEditableWarning
                             onFocus={() => setActiveBlockId(block.id)}
-                            onBlur={(e) => updateBlockText(block.id, htmlToMarkdownText(e.currentTarget))}
+                            onBlur={(e) => {
+                              setEditingBlockId(null);
+                              updateBlockText(block.id, htmlToMarkdownText(e.currentTarget));
+                            }}
                             style={{
                               fontWeight: c.bold ? 700 : 400,
                               fontStyle: c.italic ? 'italic' : 'normal',
@@ -1905,16 +2889,139 @@ export default function DocumentEditor({
               </div>
             ))}
           </div>
+          {contextMenu && (() => {
+            const targetBlock = docState.blocks.find((b) => b.id === contextMenu.blockId);
+            if (!targetBlock) return null;
+            return (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'fixed',
+                  top: contextMenu.y,
+                  left: contextMenu.x,
+                  zIndex: 100,
+                  minWidth: '175px',
+                }}
+                className="bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 text-xs font-medium text-slate-700"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    duplicateBlock(targetBlock.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
+                >
+                  <Icon icon="solar:copy-linear" width={14} />
+                  <span>Duplicate</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleLockBlock(targetBlock.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
+                >
+                  <Icon icon={targetBlock.locked ? 'solar:lock-unlocked-linear' : 'solar:lock-linear'} width={14} />
+                  <span>{targetBlock.locked ? 'Unlock' : 'Lock'}</span>
+                </button>
+                {selectedBlockIds.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      groupSelectedBlocks();
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Icon icon="solar:layers-linear" width={14} />
+                    <span>Group ({selectedBlockIds.length})</span>
+                  </button>
+                )}
+                {targetBlock.groupId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ungroupBlock(targetBlock.groupId);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Icon icon="solar:layers-minimalistic-linear" width={14} />
+                    <span>Ungroup</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={targetBlock.locked}
+                  onClick={() => {
+                    updateWithHistory((prev) => ({
+                      ...prev,
+                      blocks: prev.blocks.map((b) =>
+                        b.id === targetBlock.id ? { ...b, offset: { x: 0, y: 0 } } : b
+                      ),
+                    }));
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40 flex items-center gap-2 cursor-pointer"
+                >
+                  <Icon icon="solar:restart-linear" width={14} />
+                  <span>Reset Position</span>
+                </button>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  disabled={targetBlock.locked}
+                  onClick={() => {
+                    deleteBlock(targetBlock.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-rose-50 text-rose-600 disabled:opacity-40 flex items-center gap-2 cursor-pointer"
+                >
+                  <Icon icon="solar:trash-bin-trash-linear" width={14} />
+                  <span>Delete</span>
+                </button>
+              </div>
+            );
+          })()}
+          <div className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 bg-white/95 backdrop-blur border border-slate-200 shadow-lg rounded-full px-2.5 py-1">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
+              className="w-6 h-6 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-700 font-bold text-sm cursor-pointer"
+              title="Zoom out"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              className="px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-full py-0.5 cursor-pointer"
+              title="Reset zoom"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(2, Number((z + 0.1).toFixed(2))))}
+              className="w-6 h-6 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-700 font-bold text-sm cursor-pointer"
+              title="Zoom in"
+            >
+              +
+            </button>
+          </div>
         </div>
 
         {/* RIGHT PANEL: Document Customization */}
         <div
-          style={{ width: '19vw', padding: '1vw', gap: '0.85vw' }}
-          className="bg-white border-l border-slate-200 flex flex-col overflow-y-auto shrink-0"
+          style={{ width: '19vw', padding: '0.85vw', gap: '0.65vw' }}
+          className="no-print bg-slate-50/80 border-l border-slate-200 flex flex-col overflow-y-auto shrink-0"
         >
           <div className="flex items-center justify-between border-b border-slate-100 pb-[0.5vw]">
-            <h2 style={{ fontSize: '0.85vw' }} className="font-bold text-slate-900">
-              Customization
+            <h2 style={{ fontSize: '0.85vw', gap: '0.4vw' }} className="font-bold text-slate-900 flex items-center">
+              <Icon icon="solar:palette-bold-duotone" className="text-blue-600" style={{ width: '1.05vw', height: '1.05vw' }} />
+              <span>Customization</span>
             </h2>
           </div>
 
@@ -2055,10 +3162,179 @@ export default function DocumentEditor({
             </div>
           )}
 
+          {/* ID Card Photo Controls */}
+          {isCardLayout && (
+            <div style={{ gap: '0.4vw', padding: '0.65vw' }} className="flex flex-col bg-white border border-slate-200/90 rounded-xl shadow-2xs">
+              <div className="flex items-center justify-between">
+                <label style={{ fontSize: '0.72vw', gap: '0.3vw' }} className="font-semibold text-slate-600 flex items-center">
+                  <Icon icon="solar:gallery-add-bold-duotone" className="text-blue-600" style={{ width: '0.9vw', height: '0.9vw' }} />
+                  <span>Employee Photo</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => updateCustomization('idPhotoOffset', { x: 0, y: 0 })}
+                  style={{ fontSize: '0.68vw' }}
+                  className="text-blue-600 hover:underline cursor-pointer"
+                >
+                  Reset Pos
+                </button>
+              </div>
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const file = e.dataTransfer.files?.[0];
+                  if (!file || !file.type.startsWith('image/')) return;
+                  const reader = new FileReader();
+                  reader.onload = () => updateCustomization('idPhotoDataUrl', reader.result);
+                  reader.readAsDataURL(file);
+                }}
+                style={{ padding: '0.38vw', borderRadius: '0.35vw', fontSize: '0.72vw', gap: '0.35vw' }}
+                className="w-full flex items-center justify-center border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer"
+              >
+                <Icon icon="solar:upload-minimalistic-linear" style={{ width: '0.85vw', height: '0.85vw' }} />
+                <span>{c.idPhotoDataUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => updateCustomization('idPhotoDataUrl', reader.result);
+                    reader.readAsDataURL(file);
+                  }}
+                />
+              </label>
+              <div style={{ gap: '0.35vw' }} className="grid grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => updateCustomization('idPhotoZIndex', 10)}
+                  style={{ padding: '0.3vw', borderRadius: '0.35vw', fontSize: '0.68vw' }}
+                  className={`border font-semibold cursor-pointer ${
+                    (c.idPhotoZIndex ?? 1) >= 10
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  Bring to Front
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateCustomization('idPhotoZIndex', 1)}
+                  style={{ padding: '0.3vw', borderRadius: '0.35vw', fontSize: '0.68vw' }}
+                  className={`border font-semibold cursor-pointer ${
+                    (c.idPhotoZIndex ?? 1) < 10
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  Send to Back
+                </button>
+              </div>
+              {c.idPhotoDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => updateCustomization('idPhotoDataUrl', '')}
+                  style={{ fontSize: '0.68vw' }}
+                  className="text-rose-600 hover:text-rose-700 font-medium text-left cursor-pointer"
+                >
+                  Remove Photo
+                </button>
+              )}
+              {isFlipibookId && (
+                <div style={{ gap: '0.35vw', paddingTop: '0.4vw' }} className="flex flex-col border-t border-slate-100 mt-1">
+                  <label style={{ fontSize: '0.72vw' }} className="font-semibold text-slate-600">
+                    QR Code
+                  </label>
+                  <label
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const file = e.dataTransfer.files?.[0];
+                      if (!file || !file.type.startsWith('image/')) return;
+                      const reader = new FileReader();
+                      reader.onload = () => updateCustomization('qrDataUrl', reader.result);
+                      reader.readAsDataURL(file);
+                    }}
+                    style={{ padding: '0.38vw', borderRadius: '0.35vw', fontSize: '0.72vw', gap: '0.35vw' }}
+                    className="w-full flex items-center justify-center border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer"
+                  >
+                    <Icon icon="solar:qr-code-linear" style={{ width: '0.85vw', height: '0.85vw' }} />
+                    <span>{c.qrDataUrl ? 'Change QR' : 'Upload QR'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => updateCustomization('qrDataUrl', reader.result);
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  {c.qrDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateCustomization('qrDataUrl', '')}
+                      style={{ fontSize: '0.68vw' }}
+                      className="text-rose-600 hover:text-rose-700 font-medium text-left cursor-pointer"
+                    >
+                      Remove QR
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Pages */}
+          <div style={{ gap: '0.4vw', padding: '0.65vw' }} className="flex flex-col bg-white border border-slate-200/90 rounded-xl shadow-2xs">
+            <div className="flex items-center justify-between">
+              <label style={{ fontSize: '0.72vw', gap: '0.3vw' }} className="font-semibold text-slate-600 flex items-center">
+                <Icon icon="solar:documents-bold-duotone" className="text-blue-600" style={{ width: '0.9vw', height: '0.9vw' }} />
+                <span>Pages ({pages.length})</span>
+              </label>
+              <button
+                type="button"
+                onClick={addPage}
+                style={{ padding: '0.2vw 0.5vw', borderRadius: '0.3vw', fontSize: '0.68vw' }}
+                className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold cursor-pointer"
+              >
+                + Add Page
+              </button>
+            </div>
+            <div style={{ gap: '0.25vw' }} className="flex flex-col">
+              {pages.map((_, idx) => (
+                <div
+                  key={idx}
+                  style={{ padding: '0.25vw 0.45vw', borderRadius: '0.3vw', fontSize: '0.7vw' }}
+                  className="flex items-center justify-between bg-slate-50 border border-slate-200 text-slate-700"
+                >
+                  <span className="font-medium">Page {idx + 1}</span>
+                  {pages.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removePage(idx)}
+                      title={`Remove Page ${idx + 1}`}
+                      className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                    >
+                      <Trash2 style={{ width: '0.78vw', height: '0.78vw' }} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Add Content */}
-          <div style={{ gap: '0.35vw', paddingTop: '0.5vw' }} className="flex flex-col border-t border-slate-100">
-            <label style={{ fontSize: '0.72vw' }} className="font-semibold text-slate-600">
-              Add Content
+          <div style={{ gap: '0.4vw', padding: '0.65vw' }} className="flex flex-col bg-white border border-slate-200/90 rounded-xl shadow-2xs">
+            <label style={{ fontSize: '0.72vw', gap: '0.3vw' }} className="font-semibold text-slate-600 flex items-center">
+              <Icon icon="solar:add-square-bold-duotone" className="text-blue-600" style={{ width: '0.9vw', height: '0.9vw' }} />
+              <span>Add Content</span>
             </label>
             <div style={{ gap: '0.35vw' }} className="grid grid-cols-3">
               <button
@@ -2089,7 +3365,7 @@ export default function DocumentEditor({
           </div>
 
           {/* Move Selected Text (Drag X/Y) */}
-          <div style={{ gap: '0.35vw', paddingTop: '0.5vw' }} className="flex flex-col border-t border-slate-100">
+          <div style={{ gap: '0.4vw', padding: '0.65vw' }} className="flex flex-col bg-white border border-slate-200/90 rounded-xl shadow-2xs">
             <div className="flex items-center justify-between">
               <label style={{ fontSize: '0.72vw' }} className="font-semibold text-slate-600 flex items-center">
                 <Move style={{ width: '0.8vw', height: '0.8vw', marginRight: '0.3vw' }} />
@@ -2169,10 +3445,19 @@ export default function DocumentEditor({
 
               {sigMode === 'upload' ? (
                 <label
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const file = e.dataTransfer.files?.[0];
+                    if (!file || !file.type.startsWith('image/')) return;
+                    const reader = new FileReader();
+                    reader.onload = () => updateCustomization('signatureDataUrl', reader.result);
+                    reader.readAsDataURL(file);
+                  }}
                   style={{ padding: '0.45vw', borderRadius: '0.35vw', fontSize: '0.72vw' }}
                   className="border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 text-center text-slate-600 cursor-pointer"
                 >
-                  <span>Choose Signature Image</span>
+                  <span>Choose or Drop Signature Image</span>
                   <input type="file" accept="image/*" onChange={handleSigUpload} className="hidden" />
                 </label>
               ) : (
