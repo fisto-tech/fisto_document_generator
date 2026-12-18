@@ -155,6 +155,8 @@ export default function DocumentEditor({
   const [future, setFuture] = useState([]);
 
   const [fieldSearch, setFieldSearch] = useState('');
+  const [renderTick, setRenderTick] = useState(0);
+  const [alignGuides, setAlignGuides] = useState({ v: null, h: null });
   const docStateRef = useRef(docState);
   useEffect(() => {
     docStateRef.current = docState;
@@ -336,16 +338,21 @@ export default function DocumentEditor({
   };
 
   const updateBlockText = (blockId, text) => {
+    let changed = false;
     updateWithHistory((prev) => {
       const existing = prev.blocks.find((b) => b.id === blockId);
       if (existing && interpolate(existing.text, prev.fields) === text) {
         return prev;
       }
+      changed = true;
       return {
         ...prev,
         blocks: prev.blocks.map((b) => (b.id === blockId ? { ...b, text } : b)),
       };
     });
+    if (changed) {
+      setRenderTick((t) => t + 1);
+    }
   };
 
   const addBlock = (type) => {
@@ -384,16 +391,44 @@ export default function DocumentEditor({
     const onMove = (e) => {
       const dx = e.clientX - blockDragRef.current.x;
       const dy = e.clientY - blockDragRef.current.y;
+      let nextX = Math.round(blockDragRef.current.origX + dx);
+      let nextY = Math.round(blockDragRef.current.origY + dy);
+
+      const SNAP = 6;
+      if (Math.abs(nextX) <= SNAP) nextX = 0;
+      if (Math.abs(nextY) <= SNAP) nextY = 0;
+
+      let vGuide = null;
+      let hGuide = null;
+      const draggedEl = document.querySelector(`[data-block-id="${draggingBlockId}"]`);
+      const pageEl = draggedEl?.closest('.a4-page');
+      if (draggedEl && pageEl) {
+        const pageRect = pageEl.getBoundingClientRect();
+        const elRect = draggedEl.getBoundingClientRect();
+        const elCenter = elRect.left - pageRect.left + elRect.width / 2;
+        const pageCenter = pageRect.width / 2;
+        if (Math.abs(elCenter - pageCenter) <= SNAP) {
+          vGuide = pageCenter;
+        } else if (nextX === 0) {
+          vGuide = elRect.left - pageRect.left;
+        }
+        if (nextY === 0) {
+          hGuide = elRect.top - pageRect.top;
+        }
+      }
+      setAlignGuides({ v: vGuide, h: hGuide });
+
       setDocState((prev) => ({
         ...prev,
         blocks: prev.blocks.map((b) =>
-          b.id === draggingBlockId
-            ? { ...b, offset: { x: blockDragRef.current.origX + dx, y: blockDragRef.current.origY + dy } }
-            : b
+          b.id === draggingBlockId ? { ...b, offset: { x: nextX, y: nextY } } : b
         ),
       }));
     };
-    const onUp = () => setDraggingBlockId(null);
+    const onUp = () => {
+      setDraggingBlockId(null);
+      setAlignGuides({ v: null, h: null });
+    };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     return () => {
@@ -596,6 +631,9 @@ export default function DocumentEditor({
 
   // Split blocks into pages by 'page-break'
   const pages = useMemo(() => {
+    if (docState.templateId === 'id-card') {
+      return [docState.blocks.slice(0, 2), docState.blocks.slice(2)];
+    }
     const result = [[]];
     for (const block of docState.blocks) {
       if (block.type === 'page-break') {
@@ -732,6 +770,7 @@ export default function DocumentEditor({
 
   const c = docState.customization;
   const isCertificate = docState.templateId === 'internship-certificate';
+  const isIdCard = docState.templateId === 'id-card';
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -982,6 +1021,25 @@ export default function DocumentEditor({
                         position: 'relative',
                         overflow: 'hidden',
                       }
+                    : isIdCard
+                    ? {
+                        width: '85.6mm',
+                        minHeight: '54mm',
+                        height: '54mm',
+                        backgroundColor: '#ffffff',
+                        fontFamily: c.fontFamily,
+                        fontSize: '8.5pt',
+                        color: c.textColor,
+                        lineHeight: 1.35,
+                        paddingTop: '4mm',
+                        paddingBottom: '4mm',
+                        paddingLeft: '5mm',
+                        paddingRight: '5mm',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '3.5mm',
+                        position: 'relative',
+                        overflow: 'hidden',
+                      }
                     : {
                         fontFamily: c.fontFamily,
                         fontSize: `${c.fontSize}pt`,
@@ -995,6 +1053,34 @@ export default function DocumentEditor({
                       }
                 }
               >
+                {alignGuides.v !== null && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      bottom: 0,
+                      left: `${alignGuides.v}px`,
+                      width: '1px',
+                      backgroundColor: '#ec4899',
+                      pointerEvents: 'none',
+                      zIndex: 50,
+                    }}
+                  />
+                )}
+                {alignGuides.h !== null && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      top: `${alignGuides.h}px`,
+                      height: '1px',
+                      backgroundColor: '#ec4899',
+                      pointerEvents: 'none',
+                      zIndex: 50,
+                    }}
+                  />
+                )}
                 {isCertificate ? (
                   (() => {
                     const fmtCertDate = (val) => {
@@ -1214,7 +1300,16 @@ export default function DocumentEditor({
                     {pageIdx === 0 && (docState.fields.referenceNumber || docState.fields.issueDate || docState.fields.offerDate || docState.fields.documentDate) && (
                       <div style={{ textAlign: 'right', color: '#000000' }}>
                         {docState.fields.referenceNumber && (
-                          <div style={{ fontWeight: 700, fontSize: '13pt', lineHeight: 1.3 }}>
+                          <div
+                            contentEditable
+                            suppressContentEditableWarning
+                            onBlur={(e) => {
+                              const raw = e.currentTarget.textContent.replace(/^REF:\s*/i, '').trim();
+                              if (raw) updateField('referenceNumber', raw);
+                            }}
+                            className="outline-none focus:bg-blue-50 rounded px-1"
+                            style={{ fontWeight: 700, fontSize: '13pt', lineHeight: 1.3 }}
+                          >
                             REF: {docState.fields.referenceNumber}
                           </div>
                         )}
@@ -1238,6 +1333,7 @@ export default function DocumentEditor({
                       return (
                       <div
                         key={block.id}
+                        data-block-id={block.id}
                         className="group relative"
                         style={{
                           marginTop:
@@ -1257,6 +1353,7 @@ export default function DocumentEditor({
                       >
                         {block.type === 'heading' ? (
                           <h2
+                            key={`${block.id}-${renderTick}`}
                             contentEditable
                             suppressContentEditableWarning
                             onFocus={() => setActiveBlockId(block.id)}
@@ -1291,7 +1388,7 @@ export default function DocumentEditor({
                             )}
                           </h2>
                         ) : block.type === 'bullet' ? (
-                          <div style={{ display: 'flex', gap: '8px', paddingLeft: '12px' }}>
+                          <div key={`${block.id}-${renderTick}`} style={{ display: 'flex', gap: '8px', paddingLeft: '12px' }}>
                             <span>•</span>
                             <div
                               contentEditable
@@ -1326,8 +1423,8 @@ export default function DocumentEditor({
                             </div>
                           </div>
                         ) : (
+                          <div key={`${block.id}-${renderTick}`}>
                           <p
-                            key={`${block.id}-${block.text}`}
                             contentEditable
                             suppressContentEditableWarning
                             onFocus={() => setActiveBlockId(block.id)}
@@ -1364,6 +1461,7 @@ export default function DocumentEditor({
                               renderFormattedText(interpolate(block.text, docState.fields), fieldSearch)
                             )}
                           </p>
+                          </div>
                         )}
                         <button
                           onMouseDown={(e) => onBlockDragStart(e, block)}
@@ -1470,8 +1568,26 @@ export default function DocumentEditor({
                                 gridTemplateColumns: '1fr 16px 45px',
                               }}
                             >
-                              <span>Paid days</span><span>:</span><span style={{ textAlign: 'right' }}>{docState.fields.paidDays}</span>
-                              <span>LOP days</span><span>:</span><span style={{ textAlign: 'right' }}>{docState.fields.lopDays}</span>
+                              <span>Paid days</span><span>:</span>
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateField('paidDays', e.currentTarget.textContent.trim())}
+                                className="outline-none focus:bg-blue-50 rounded px-0.5"
+                                style={{ textAlign: 'right' }}
+                              >
+                                {docState.fields.paidDays}
+                              </span>
+                              <span>LOP days</span><span>:</span>
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateField('lopDays', e.currentTarget.textContent.trim())}
+                                className="outline-none focus:bg-blue-50 rounded px-0.5"
+                                style={{ textAlign: 'right' }}
+                              >
+                                {docState.fields.lopDays}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -1482,10 +1598,46 @@ export default function DocumentEditor({
                             Employee Summary
                           </div>
                           <div style={{ lineHeight: 1.65, fontSize: '10.5pt', display: 'grid', gridTemplateColumns: '155px 16px 1fr' }}>
-                            <span>Employee Name</span><span>:</span><span style={{ fontWeight: 700 }}>{docState.fields.employeeName}</span>
-                            <span>Employee ID</span><span>:</span><span style={{ fontWeight: 700 }}>{docState.fields.employeeId}</span>
-                            <span>Designation</span><span>:</span><span style={{ fontWeight: 700 }}>{docState.fields.designation}</span>
-                            <span>Pay Month</span><span>:</span><span style={{ fontWeight: 700 }}>{docState.fields.payMonth}</span>
+                            <span>Employee Name</span><span>:</span>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('employeeName', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              style={{ fontWeight: 700 }}
+                            >
+                              {docState.fields.employeeName}
+                            </span>
+                            <span>Employee ID</span><span>:</span>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('employeeId', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              style={{ fontWeight: 700 }}
+                            >
+                              {docState.fields.employeeId}
+                            </span>
+                            <span>Designation</span><span>:</span>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('designation', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              style={{ fontWeight: 700 }}
+                            >
+                              {docState.fields.designation}
+                            </span>
+                            <span>Pay Month</span><span>:</span>
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateField('payMonth', e.currentTarget.textContent.trim())}
+                              className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              style={{ fontWeight: 700 }}
+                            >
+                              {docState.fields.payMonth}
+                            </span>
                           </div>
                         </div>
 
@@ -1503,27 +1655,69 @@ export default function DocumentEditor({
                           <div style={{ flex: 1, lineHeight: 1.7 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                               <span>Basic</span>
-                              <span>{Number(docState.fields.basic || 0).toFixed(2)}</span>
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateField('basic', e.currentTarget.textContent.trim())}
+                                className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              >
+                                {Number(docState.fields.basic || 0).toFixed(2)}
+                              </span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                               <span>DA</span>
-                              <span>{Number(docState.fields.da || 0).toFixed(2)}</span>
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateField('da', e.currentTarget.textContent.trim())}
+                                className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              >
+                                {Number(docState.fields.da || 0).toFixed(2)}
+                              </span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                               <span>HRA</span>
-                              <span>{Number(docState.fields.hra || 0).toFixed(2)}</span>
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateField('hra', e.currentTarget.textContent.trim())}
+                                className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              >
+                                {Number(docState.fields.hra || 0).toFixed(2)}
+                              </span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                               <span>Conveyance allowance</span>
-                              <span>{Number(docState.fields.conveyance || 0).toFixed(2)}</span>
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateField('conveyance', e.currentTarget.textContent.trim())}
+                                className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              >
+                                {Number(docState.fields.conveyance || 0).toFixed(2)}
+                              </span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                               <span>Medical allowance</span>
-                              <span>{Number(docState.fields.medicalAllowance || 0).toFixed(2)}</span>
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateField('medicalAllowance', e.currentTarget.textContent.trim())}
+                                className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              >
+                                {Number(docState.fields.medicalAllowance || 0).toFixed(2)}
+                              </span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                               <span>Incentive</span>
-                              <span>{Number(docState.fields.incentive || 0).toFixed(2)}</span>
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateField('incentive', e.currentTarget.textContent.trim())}
+                                className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              >
+                                {Number(docState.fields.incentive || 0).toFixed(2)}
+                              </span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, marginTop: '4px' }}>
                               <span>Gross Earnings</span>
@@ -1534,7 +1728,14 @@ export default function DocumentEditor({
                           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', lineHeight: 1.7 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                               <span>Leave Deduction</span>
-                              <span>{Number(docState.fields.leaveDeduction || 0).toFixed(2)}</span>
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateField('leaveDeduction', e.currentTarget.textContent.trim())}
+                                className="outline-none focus:bg-blue-50 rounded px-0.5"
+                              >
+                                {Number(docState.fields.leaveDeduction || 0).toFixed(2)}
+                              </span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
                               <span>Total Deduction</span>
@@ -1636,10 +1837,28 @@ export default function DocumentEditor({
                               />
                             ) : null}
                           </div>
-                          <div style={{ fontWeight: 700, fontSize: '10.5pt', color: '#111827' }}>
+                          <div
+                            contentEditable
+                            suppressContentEditableWarning
+                            onBlur={(e) => {
+                              const val = e.currentTarget.textContent.trim();
+                              updateWithHistory((prev) => ({ ...prev, signatureName: val }));
+                            }}
+                            className="outline-none focus:bg-blue-50 rounded px-1"
+                            style={{ fontWeight: 700, fontSize: '10.5pt', color: '#111827' }}
+                          >
                             {docState.signatureName}
                           </div>
-                          <div style={{ fontSize: '9.5pt', color: '#111827', whiteSpace: 'pre-line' }}>
+                          <div
+                            contentEditable
+                            suppressContentEditableWarning
+                            onBlur={(e) => {
+                              const val = e.currentTarget.innerText.trim();
+                              updateWithHistory((prev) => ({ ...prev, signatureTitle: val }));
+                            }}
+                            className="outline-none focus:bg-blue-50 rounded px-1"
+                            style={{ fontSize: '9.5pt', color: '#111827', whiteSpace: 'pre-line' }}
+                          >
                             {docState.signatureTitle}
                           </div>
                         </div>
@@ -1829,15 +2048,45 @@ export default function DocumentEditor({
               <label style={{ fontSize: '0.72vw' }} className="font-semibold text-slate-600">
                 Net Pay Box Color
               </label>
-              <input
-                type="color"
-                value={c.netPayBgColor || '#bbf7d0'}
-                onChange={(e) => updateCustomization('netPayBgColor', e.target.value)}
-                style={{ height: '1.9vw', borderRadius: '0.35vw' }}
-                className="w-full border border-slate-200 cursor-pointer"
+              <ColorPicker
+                color={c.netPayBgColor || '#bbf7d0'}
+                onChange={(val) => updateCustomization('netPayBgColor', val)}
               />
             </div>
           )}
+
+          {/* Add Content */}
+          <div style={{ gap: '0.35vw', paddingTop: '0.5vw' }} className="flex flex-col border-t border-slate-100">
+            <label style={{ fontSize: '0.72vw' }} className="font-semibold text-slate-600">
+              Add Content
+            </label>
+            <div style={{ gap: '0.35vw' }} className="grid grid-cols-3">
+              <button
+                type="button"
+                onClick={() => addBlock('paragraph')}
+                style={{ padding: '0.35vw', borderRadius: '0.35vw', fontSize: '0.7vw' }}
+                className="bg-slate-50 hover:bg-slate-100 border border-slate-200 font-semibold text-slate-700 cursor-pointer"
+              >
+                + Text
+              </button>
+              <button
+                type="button"
+                onClick={() => addBlock('heading')}
+                style={{ padding: '0.35vw', borderRadius: '0.35vw', fontSize: '0.7vw' }}
+                className="bg-slate-50 hover:bg-slate-100 border border-slate-200 font-semibold text-slate-700 cursor-pointer"
+              >
+                + Heading
+              </button>
+              <button
+                type="button"
+                onClick={() => addBlock('bullet')}
+                style={{ padding: '0.35vw', borderRadius: '0.35vw', fontSize: '0.7vw' }}
+                className="bg-slate-50 hover:bg-slate-100 border border-slate-200 font-semibold text-slate-700 cursor-pointer"
+              >
+                + Bullet
+              </button>
+            </div>
+          </div>
 
           {/* Move Selected Text (Drag X/Y) */}
           <div style={{ gap: '0.35vw', paddingTop: '0.5vw' }} className="flex flex-col border-t border-slate-100">

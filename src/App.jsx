@@ -9,6 +9,9 @@ import {
   History,
   Receipt,
   TrendingUp,
+  CreditCard,
+  ShieldCheck,
+  BookOpen,
   ArrowRight,
   ArrowLeft,
 } from 'lucide-react';
@@ -27,6 +30,9 @@ const ICON_MAP = {
   'experience-letter': History,
   payslip: Receipt,
   'appraisal-letter': TrendingUp,
+  'id-card': CreditCard,
+  'rules-and-regulation': ShieldCheck,
+  ledger: BookOpen,
 };
 
 function loadDocState(templateId) {
